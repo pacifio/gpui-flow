@@ -5,8 +5,8 @@ pub mod straight;
 use gpui::{Background, PathBuilder, Point, SharedString, Window, px};
 
 use crate::store::FlowState;
-use crate::types::*;
 use crate::types::Viewport;
+use crate::types::*;
 
 use self::bezier::get_bezier_path;
 use self::smooth_step::get_smooth_step_path;
@@ -16,6 +16,7 @@ const ARROW_SIZE: f32 = 6.0;
 
 /// Paint all edges for the flow graph.
 pub fn paint_edges(state: &FlowState, window: &mut Window) {
+    let viewport = state.window_viewport();
     // Viewport culling bounds
     let win_size = window.viewport_size();
     let win_w = win_size.width.as_f32();
@@ -40,25 +41,29 @@ pub fn paint_edges(state: &FlowState, window: &mut Window) {
         };
 
         // Compute handle positions and screen coordinates inline
-        let source_handle_pos = find_handle_position(source_node, &edge.source_handle, HandleType::Source);
-        let target_handle_pos = find_handle_position(target_node, &edge.target_handle, HandleType::Target);
+        let source_handle_pos =
+            find_handle_position(source_node, &edge.source_handle, HandleType::Source);
+        let target_handle_pos =
+            find_handle_position(target_node, &edge.target_handle, HandleType::Target);
 
-        let (sx, sy) = handle_center_from_node(source_node, source_handle_pos, &state.viewport);
-        let (tx, ty) = handle_center_from_node(target_node, target_handle_pos, &state.viewport);
+        let (sx, sy) = handle_center_from_node(source_node, source_handle_pos, &viewport);
+        let (tx, ty) = handle_center_from_node(target_node, target_handle_pos, &viewport);
 
         // Cull edges where both endpoints are off-screen
-        let both_off_x = (sx < -margin && tx < -margin) || (sx > win_w + margin && tx > win_w + margin);
-        let both_off_y = (sy < -margin && ty < -margin) || (sy > win_h + margin && ty > win_h + margin);
+        let both_off_x =
+            (sx < -margin && tx < -margin) || (sx > win_w + margin && tx > win_w + margin);
+        let both_off_y =
+            (sy < -margin && ty < -margin) || (sy > win_h + margin && ty > win_h + margin);
         if both_off_x || both_off_y {
             continue;
         }
 
         let color: Background = if edge.selected {
-            selected_color.clone()
+            selected_color
         } else if let Some(c) = edge.color {
             gpui::rgb(c).into()
         } else {
-            edge_color.clone()
+            edge_color
         };
         let stroke = edge.stroke_width.unwrap_or(2.0);
 
@@ -83,7 +88,7 @@ pub fn paint_edges(state: &FlowState, window: &mut Window) {
                 );
 
                 if let Ok(path) = builder.build() {
-                    window.paint_path(path, color.clone());
+                    window.paint_path(path, color);
                 }
 
                 // Draw arrowhead at target
@@ -104,7 +109,7 @@ pub fn paint_edges(state: &FlowState, window: &mut Window) {
                 builder.line_to(Point::new(px(straight.target.0), px(straight.target.1)));
 
                 if let Ok(path) = builder.build() {
-                    window.paint_path(path, color.clone());
+                    window.paint_path(path, color);
                 }
 
                 paint_arrowhead(
@@ -116,10 +121,17 @@ pub fn paint_edges(state: &FlowState, window: &mut Window) {
                     color,
                 );
             }
-            EdgeType::SmoothStep { border_radius: _, offset } => {
+            EdgeType::SmoothStep {
+                border_radius: _,
+                offset,
+            } => {
                 let step = get_smooth_step_path(
-                    sx, sy, source_handle_pos,
-                    tx, ty, target_handle_pos,
+                    sx,
+                    sy,
+                    source_handle_pos,
+                    tx,
+                    ty,
+                    target_handle_pos,
                     offset,
                 );
 
@@ -133,20 +145,15 @@ pub fn paint_edges(state: &FlowState, window: &mut Window) {
 
                 let mut builder = PathBuilder::stroke(px(stroke));
                 builder.move_to(Point::new(px(step.points[0].0), px(step.points[0].1)));
-                for i in 1..n {
-                    builder.line_to(Point::new(px(step.points[i].0), px(step.points[i].1)));
+                for point in step.points.iter().take(n).skip(1) {
+                    builder.line_to(Point::new(px(point.0), px(point.1)));
                 }
 
                 if let Ok(path) = builder.build() {
-                    window.paint_path(path, color.clone());
+                    window.paint_path(path, color);
                 }
 
-                paint_arrowhead(
-                    window,
-                    last.0, last.1,
-                    prev.0, prev.1,
-                    color,
-                );
+                paint_arrowhead(window, last.0, last.1, prev.0, prev.1, color);
             }
         }
     }
@@ -202,14 +209,26 @@ fn paint_arrowhead(
 pub fn compute_edge_label_position(state: &FlowState, edge: &FlowEdge) -> Option<(f32, f32)> {
     let source_node = state.get_node(&edge.source)?;
     let target_node = state.get_node(&edge.target)?;
-    let source_handle_pos = find_handle_position(source_node, &edge.source_handle, HandleType::Source);
-    let target_handle_pos = find_handle_position(target_node, &edge.target_handle, HandleType::Target);
-    let (sx, sy) = state.find_handle_center(&edge.source, &edge.source_handle, source_handle_pos)?;
-    let (tx, ty) = state.find_handle_center(&edge.target, &edge.target_handle, target_handle_pos)?;
+    let source_handle_pos =
+        find_handle_position(source_node, &edge.source_handle, HandleType::Source);
+    let target_handle_pos =
+        find_handle_position(target_node, &edge.target_handle, HandleType::Target);
+    let (sx, sy) =
+        state.find_handle_center(&edge.source, &edge.source_handle, source_handle_pos)?;
+    let (tx, ty) =
+        state.find_handle_center(&edge.target, &edge.target_handle, target_handle_pos)?;
 
     match edge.edge_type {
         EdgeType::Bezier { curvature } => {
-            let bezier = get_bezier_path(sx, sy, source_handle_pos, tx, ty, target_handle_pos, curvature);
+            let bezier = get_bezier_path(
+                sx,
+                sy,
+                source_handle_pos,
+                tx,
+                ty,
+                target_handle_pos,
+                curvature,
+            );
             Some((bezier.label_x, bezier.label_y))
         }
         EdgeType::Straight | EdgeType::SmoothStep { .. } => {
@@ -235,27 +254,41 @@ pub fn hit_test_edges(state: &FlowState, mx: f32, my: f32, threshold: f32) -> Op
             None => continue,
         };
 
-        let source_handle_pos = find_handle_position(source_node, &edge.source_handle, HandleType::Source);
-        let target_handle_pos = find_handle_position(target_node, &edge.target_handle, HandleType::Target);
+        let source_handle_pos =
+            find_handle_position(source_node, &edge.source_handle, HandleType::Source);
+        let target_handle_pos =
+            find_handle_position(target_node, &edge.target_handle, HandleType::Target);
 
-        let (sx, sy) = match state.find_handle_center(&edge.source, &edge.source_handle, source_handle_pos) {
-            Some(pos) => pos,
-            None => continue,
-        };
-        let (tx, ty) = match state.find_handle_center(&edge.target, &edge.target_handle, target_handle_pos) {
-            Some(pos) => pos,
-            None => continue,
-        };
+        let (sx, sy) =
+            match state.find_handle_center(&edge.source, &edge.source_handle, source_handle_pos) {
+                Some(pos) => pos,
+                None => continue,
+            };
+        let (tx, ty) =
+            match state.find_handle_center(&edge.target, &edge.target_handle, target_handle_pos) {
+                Some(pos) => pos,
+                None => continue,
+            };
 
         let dist = match edge.edge_type {
             EdgeType::Bezier { curvature } => {
-                let bezier = get_bezier_path(sx, sy, source_handle_pos, tx, ty, target_handle_pos, curvature);
+                let bezier = get_bezier_path(
+                    sx,
+                    sy,
+                    source_handle_pos,
+                    tx,
+                    ty,
+                    target_handle_pos,
+                    curvature,
+                );
                 point_to_cubic_bezier_distance(
-                    mx, my,
-                    bezier.source.0, bezier.source.1,
-                    bezier.source_control.0, bezier.source_control.1,
-                    bezier.target_control.0, bezier.target_control.1,
-                    bezier.target.0, bezier.target.1,
+                    (mx, my),
+                    [
+                        bezier.source,
+                        bezier.source_control,
+                        bezier.target_control,
+                        bezier.target,
+                    ],
                     20,
                 )
             }
@@ -288,11 +321,8 @@ fn point_to_segment_distance(px: f32, py: f32, x1: f32, y1: f32, x2: f32, y2: f3
 
 /// Approximate distance from point to cubic bezier by sampling.
 fn point_to_cubic_bezier_distance(
-    px: f32, py: f32,
-    x0: f32, y0: f32,
-    cx0: f32, cy0: f32,
-    cx1: f32, cy1: f32,
-    x1: f32, y1: f32,
+    (px, py): (f32, f32),
+    [(x0, y0), (cx0, cy0), (cx1, cy1), (x1, y1)]: [(f32, f32); 4],
     samples: usize,
 ) -> f32 {
     let mut min_dist = f32::MAX;
@@ -316,10 +346,10 @@ fn find_handle_position(
     handle_type: HandleType,
 ) -> HandlePosition {
     // Try exact match first
-    if let Some(id) = handle_id {
-        if let Some(def) = node.handles.iter().find(|h| h.id.as_ref() == Some(id)) {
-            return def.position;
-        }
+    if let Some(id) = handle_id
+        && let Some(def) = node.handles.iter().find(|h| h.id.as_ref() == Some(id))
+    {
+        return def.position;
     }
 
     // Fall back to first handle of the right type
@@ -334,7 +364,11 @@ fn find_handle_position(
 }
 
 /// Compute handle center directly from a node reference (no HashMap lookup).
-fn handle_center_from_node(node: &FlowNode, handle_pos: HandlePosition, viewport: &Viewport) -> (f32, f32) {
+fn handle_center_from_node(
+    node: &FlowNode,
+    handle_pos: HandlePosition,
+    viewport: &Viewport,
+) -> (f32, f32) {
     let (sx, sy) = viewport.flow_to_screen(node.position);
     let w = node.measured_width.map(|p| p.as_f32()).unwrap_or(114.0);
     let h = node.measured_height.map(|p| p.as_f32()).unwrap_or(54.0);

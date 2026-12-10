@@ -59,7 +59,6 @@ impl Render for Minimap {
             )
             .on_mouse_down(MouseButton::Left, {
                 let state = state_for_mouse.clone();
-                let entity_id = entity_id;
                 move |event, _window, cx| {
                     let mx = event.position.x.as_f32();
                     let my = event.position.y.as_f32();
@@ -69,7 +68,6 @@ impl Render for Minimap {
             })
             .on_mouse_move({
                 let state = state_for_mouse.clone();
-                let entity_id = entity_id;
                 move |event, _window, cx| {
                     if event.pressed_button == Some(MouseButton::Left) {
                         let mx = event.position.x.as_f32();
@@ -158,7 +156,10 @@ fn paint_minimap(
 
         let node_bounds = Bounds::new(
             Point::new(px(nx), px(ny)),
-            Size { width: px(nw), height: px(nh) },
+            Size {
+                width: px(nw),
+                height: px(nh),
+            },
         );
 
         let color = if node.selected {
@@ -192,7 +193,7 @@ fn paint_minimap(
             builder.move_to(Point::new(px(sx), px(sy)));
             builder.line_to(Point::new(px(tx), px(ty)));
             if let Ok(path) = builder.build() {
-                window.paint_path(path, edge_color.clone());
+                window.paint_path(path, edge_color);
             }
         }
     }
@@ -212,19 +213,46 @@ fn paint_minimap(
 
     let vp_bounds = Bounds::new(
         Point::new(px(vx), px(vy)),
-        Size { width: px(vw), height: px(vh) },
+        Size {
+            width: px(vw),
+            height: px(vh),
+        },
     );
     window.paint_quad(fill(vp_bounds, gpui::rgba(0x3b82f620)));
 
     // Viewport border
     let border_color: Background = gpui::rgba(0x3b82f6aa).into();
-    let top = Bounds::new(Point::new(px(vx), px(vy)), Size { width: px(vw), height: px(1.0) });
-    window.paint_quad(fill(top, border_color.clone()));
-    let bottom = Bounds::new(Point::new(px(vx), px(vy + vh)), Size { width: px(vw), height: px(1.0) });
-    window.paint_quad(fill(bottom, border_color.clone()));
-    let left = Bounds::new(Point::new(px(vx), px(vy)), Size { width: px(1.0), height: px(vh) });
-    window.paint_quad(fill(left, border_color.clone()));
-    let right = Bounds::new(Point::new(px(vx + vw), px(vy)), Size { width: px(1.0), height: px(vh) });
+    let top = Bounds::new(
+        Point::new(px(vx), px(vy)),
+        Size {
+            width: px(vw),
+            height: px(1.0),
+        },
+    );
+    window.paint_quad(fill(top, border_color));
+    let bottom = Bounds::new(
+        Point::new(px(vx), px(vy + vh)),
+        Size {
+            width: px(vw),
+            height: px(1.0),
+        },
+    );
+    window.paint_quad(fill(bottom, border_color));
+    let left = Bounds::new(
+        Point::new(px(vx), px(vy)),
+        Size {
+            width: px(1.0),
+            height: px(vh),
+        },
+    );
+    window.paint_quad(fill(left, border_color));
+    let right = Bounds::new(
+        Point::new(px(vx + vw), px(vy)),
+        Size {
+            width: px(1.0),
+            height: px(vh),
+        },
+    );
     window.paint_quad(fill(right, border_color));
 }
 

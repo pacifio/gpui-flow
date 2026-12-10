@@ -1,8 +1,41 @@
 # gpui-flow
 
-A node-based flow graph editor for [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui), inspired by [React Flow / xyflow](https://reactflow.dev).
+This fork provides a native graph canvas for [GPUI Kit](https://gpui-kit.com/).
+It pins `gpui-kit` to `0.13.0`. It does not depend on Zed GPUI.
+The source is [pacifio/gpui-flow](https://github.com/pacifio/gpui-flow).
+The MIT license and its copyright notice remain in `LICENSE`.
 
-Build interactive node graphs, mind maps, workflow editors, and data pipelines in Rust with the same GPU-accelerated framework that powers the [Zed editor](https://zed.dev).
+## Kit integration
+
+Use `FlowGraph` for the canvas. Use Kit components for application controls.
+The optional upstream `Controls` component uses custom elements.
+Lode does not use that component.
+
+Call `set_history_enabled(false)` on `FlowState` when the application owns undo history.
+Use `FlowGraph::on_command` to handle undo, redo, and selection deletion in that history.
+The graph sends these commands only while its canvas has focus.
+Input fields keep their text history.
+
+`validate_connection` runs before an edge is added.
+`on_connect` runs after a valid edge is added.
+The application can replace that edge with connections from its structured document.
+Observe the `FlowState` entity to receive node, selection, and viewport changes.
+`canvas_bounds` contains the graph position and size within the window.
+Pointer and path coordinates account for this position.
+Use its size for zoom and fit controls.
+The primary shortcut uses Command on macOS and Control on Windows and Linux.
+Call `cx.notify()` after application changes to that entity.
+
+Run these checks with Rust `1.100.1`:
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --all-targets --locked -- -D warnings
+cargo test --all-targets --locked
+```
+
+CI builds the examples on macOS, Windows, and Linux.
+CI compilation does not establish native interaction support on each target.
 
 <p align="center">
   <img src="./media/mindmap.png" width="49%" />

@@ -38,7 +38,7 @@ impl Render for Controls {
             .flex_col()
             .gap_1()
             .p_1()
-            .bg(gpui::rgba(0x18181b_ee))
+            .bg(gpui::rgba(0x1818_1bee))
             .rounded_md()
             .border_1()
             .border_color(gpui::rgb(0x27272a))
@@ -59,12 +59,7 @@ impl Render for Controls {
                     cx.notify(entity_id);
                 }
             }))
-            .child(
-                div()
-                    .h(px(1.0))
-                    .bg(gpui::rgb(0x27272a))
-                    .mx_1(),
-            )
+            .child(div().h(px(1.0)).bg(gpui::rgb(0x27272a)).mx_1())
             .child(control_button("\u{2922}", {
                 // Fit view icon (↢)
                 move |_, _, cx| {

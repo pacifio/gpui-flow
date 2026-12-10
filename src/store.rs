@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use gpui::{Bounds, Pixels, SharedString};
+use gpui::{Bounds, Pixels, Point, SharedString, point};
 
 use crate::types::*;
 
@@ -30,6 +30,8 @@ pub struct FlowState {
     pub edges: Vec<FlowEdge>,
     node_lookup: HashMap<NodeId, usize>,
     pub viewport: Viewport,
+    /// Current canvas bounds in window coordinates.
+    pub canvas_bounds: Bounds<Pixels>,
     pub handle_bounds: HashMap<HandleKey, ResolvedHandle>,
     // Interaction state
     pub drag_state: Option<DragState>,
@@ -37,6 +39,7 @@ pub struct FlowState {
     pub connecting: Option<ConnectionDraft>,
     pub selection_box: Option<SelectionBox>,
     // Undo/redo
+    history_enabled: bool,
     undo_stack: Vec<HistoryEntry>,
     redo_stack: Vec<HistoryEntry>,
     // Config
@@ -59,11 +62,13 @@ impl FlowState {
             edges,
             node_lookup,
             viewport: Viewport::default(),
+            canvas_bounds: Bounds::default(),
             handle_bounds: HashMap::new(),
             drag_state: None,
             pan_drag: None,
             connecting: None,
             selection_box: None,
+            history_enabled: true,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             min_zoom: 0.8,
@@ -75,6 +80,22 @@ impl FlowState {
     }
 
     /// Rebuild the node lookup index.
+    /// Converts a window pointer position to canvas coordinates.
+    pub fn local_point(&self, position: Point<Pixels>) -> Point<Pixels> {
+        point(
+            position.x - self.canvas_bounds.origin.x,
+            position.y - self.canvas_bounds.origin.y,
+        )
+    }
+    /// Returns the viewport used for painting paths in window coordinates.
+    pub fn window_viewport(&self) -> Viewport {
+        Viewport {
+            x: self.viewport.x + self.canvas_bounds.origin.x.as_f32(),
+            y: self.viewport.y + self.canvas_bounds.origin.y.as_f32(),
+            zoom: self.viewport.zoom,
+        }
+    }
+
     pub fn rebuild_lookup(&mut self) {
         self.node_lookup.clear();
         for (i, node) in self.nodes.iter().enumerate() {
@@ -82,8 +103,18 @@ impl FlowState {
         }
     }
 
+    /// Lets the host own history for documents that include more than canvas data.
+    pub fn set_history_enabled(&mut self, enabled: bool) {
+        self.history_enabled = enabled;
+        self.undo_stack.clear();
+        self.redo_stack.clear();
+    }
+
     /// Push the current state onto the undo stack. Call before destructive operations.
     pub fn push_undo(&mut self) {
+        if !self.history_enabled {
+            return;
+        }
         self.undo_stack.push(HistoryEntry {
             nodes: self.nodes.clone(),
             edges: self.edges.clone(),
@@ -165,11 +196,7 @@ impl FlowState {
                         node.dragging = *dragging;
                     }
                 }
-                NodeChange::Dimensions {
-                    id,
-                    width,
-                    height,
-                } => {
+                NodeChange::Dimensions { id, width, height } => {
                     if let Some(node) = self.get_node_mut(id) {
                         node.measured_width = Some(*width);
                         node.measured_height = Some(*height);
@@ -287,7 +314,8 @@ impl FlowState {
 
         self.viewport.zoom = zoom;
         self.viewport.x = (container_width - content_width * zoom) / 2.0 - (min_x - padding) * zoom;
-        self.viewport.y = (container_height - content_height * zoom) / 2.0 - (min_y - padding) * zoom;
+        self.viewport.y =
+            (container_height - content_height * zoom) / 2.0 - (min_y - padding) * zoom;
     }
 
     /// Zoom in by a step, centered on the container center.
@@ -315,7 +343,13 @@ impl FlowState {
     }
 
     /// Center the viewport on a specific flow coordinate.
-    pub fn set_center(&mut self, flow_x: f32, flow_y: f32, container_width: f32, container_height: f32) {
+    pub fn set_center(
+        &mut self,
+        flow_x: f32,
+        flow_y: f32,
+        container_width: f32,
+        container_height: f32,
+    ) {
         self.viewport.x = container_width / 2.0 - flow_x * self.viewport.zoom;
         self.viewport.y = container_height / 2.0 - flow_y * self.viewport.zoom;
     }
@@ -389,24 +423,24 @@ impl FlowState {
                     continue;
                 }
 
-                if let Some((hx, hy)) = self.find_handle_center(&node.id, &handle.id, handle.position) {
+                if let Some((hx, hy)) =
+                    self.find_handle_center(&node.id, &handle.id, handle.position)
+                {
                     let dx = mouse_x - hx;
                     let dy = mouse_y - hy;
                     let dist = (dx * dx + dy * dy).sqrt();
 
-                    if dist <= radius {
-                        if best.is_none() || dist < best.as_ref().unwrap().0 {
-                            best = Some((
-                                dist,
-                                SnapTarget {
-                                    node_id: node.id.clone(),
-                                    handle_id: handle.id.clone(),
-                                    handle_type: handle.handle_type,
-                                    position: handle.position,
-                                    point: (hx, hy),
-                                },
-                            ));
-                        }
+                    if dist <= radius && (best.is_none() || dist < best.as_ref().unwrap().0) {
+                        best = Some((
+                            dist,
+                            SnapTarget {
+                                node_id: node.id.clone(),
+                                handle_id: handle.id.clone(),
+                                handle_type: handle.handle_type,
+                                position: handle.position,
+                                point: (hx, hy),
+                            },
+                        ));
                     }
                 }
             }
@@ -429,16 +463,20 @@ impl FlowState {
                 && e.source_handle == connection.source_handle
                 && e.target_handle == connection.target_handle
         });
-        if duplicate {
-            return false;
-        }
-
-        true
+        !duplicate
     }
 
     /// Add an edge from a completed connection.
-    pub fn add_edge_from_connection(&mut self, connection: &Connection, edge_id: impl Into<SharedString>) {
-        let mut edge = FlowEdge::new(edge_id, connection.source.clone(), connection.target.clone());
+    pub fn add_edge_from_connection(
+        &mut self,
+        connection: &Connection,
+        edge_id: impl Into<SharedString>,
+    ) {
+        let mut edge = FlowEdge::new(
+            edge_id,
+            connection.source.clone(),
+            connection.target.clone(),
+        );
         if let Some(ref sh) = connection.source_handle {
             edge.source_handle = Some(sh.clone());
         }
