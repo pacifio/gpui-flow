@@ -84,14 +84,21 @@ pub(crate) fn paint_edges_with_layout(
         };
         let stroke = edge.stroke_width.unwrap_or(2.0);
 
+        let (out_x, out_y) = match target_handle_pos {
+            HandlePosition::Top => (0., -1.),
+            HandlePosition::Bottom => (0., 1.),
+            HandlePosition::Left => (-1., 0.),
+            HandlePosition::Right => (1., 0.),
+        };
+        let tip = (tx + out_x * radius, ty + out_y * radius);
         match edge.edge_type {
             EdgeType::Bezier { curvature } => {
                 let bezier = get_bezier_path(
                     sx,
                     sy,
                     source_handle_pos,
-                    tx,
-                    ty,
+                    tip.0 + out_x * ARROW_SIZE,
+                    tip.1 + out_y * ARROW_SIZE,
                     target_handle_pos,
                     curvature,
                 );
@@ -111,16 +118,24 @@ pub(crate) fn paint_edges_with_layout(
                 // Draw arrowhead at target
                 paint_arrowhead(
                     window,
+                    tip.0,
+                    tip.1,
                     bezier.target.0,
                     bezier.target.1,
-                    bezier.target_control.0,
-                    bezier.target_control.1,
                     color,
-                    radius,
                 );
             }
             EdgeType::Straight => {
-                let straight = get_straight_path(sx, sy, tx, ty);
+                let length = (tx - sx).hypot(ty - sy);
+                if length <= radius {
+                    continue;
+                }
+                let straight = get_straight_path(
+                    sx,
+                    sy,
+                    tx - (tx - sx) / length * radius,
+                    ty - (ty - sy) / length * radius,
+                );
 
                 let mut builder = PathBuilder::stroke(px(stroke));
                 builder.move_to(Point::new(px(straight.source.0), px(straight.source.1)));
@@ -137,7 +152,6 @@ pub(crate) fn paint_edges_with_layout(
                     straight.source.0,
                     straight.source.1,
                     color,
-                    radius,
                 );
             }
             EdgeType::SmoothStep {
@@ -148,8 +162,8 @@ pub(crate) fn paint_edges_with_layout(
                     sx,
                     sy,
                     source_handle_pos,
-                    tx,
-                    ty,
+                    tip.0,
+                    tip.1,
                     target_handle_pos,
                     offset,
                 );
@@ -172,7 +186,7 @@ pub(crate) fn paint_edges_with_layout(
                     window.paint_path(path, color);
                 }
 
-                paint_arrowhead(window, last.0, last.1, prev.0, prev.1, color, radius);
+                paint_arrowhead(window, last.0, last.1, prev.0, prev.1, color);
             }
         }
     }
@@ -186,7 +200,6 @@ fn paint_arrowhead(
     from_x: f32,
     from_y: f32,
     color: Background,
-    radius: f32,
 ) {
     let dx = tip_x - from_x;
     let dy = tip_y - from_y;
@@ -198,9 +211,6 @@ fn paint_arrowhead(
     // Unit vector along the arrow direction
     let ux = dx / len;
     let uy = dy / len;
-
-    let tip_x = tip_x - ux * radius;
-    let tip_y = tip_y - uy * radius;
 
     // Perpendicular
     let px = -uy;
