@@ -2,7 +2,8 @@ pub mod bezier;
 pub mod smooth_step;
 pub mod straight;
 
-use gpui::{Background, PathBuilder, Point, SharedString, Window, px};
+use gpui::{Background, Bounds, PathBuilder, Pixels, Point, SharedString, Window, px};
+use std::collections::HashMap;
 
 use crate::store::FlowState;
 use crate::types::Viewport;
@@ -14,8 +15,18 @@ use self::straight::get_straight_path;
 
 const ARROW_SIZE: f32 = 6.0;
 
+pub(crate) type HandleLayout = HashMap<(NodeId, usize), Bounds<Pixels>>;
+
 /// Paint all edges for the flow graph.
 pub fn paint_edges(state: &FlowState, window: &mut Window) {
+    paint_edges_with_layout(state, window, &HandleLayout::new());
+}
+
+pub(crate) fn paint_edges_with_layout(
+    state: &FlowState,
+    window: &mut Window,
+    layout: &HandleLayout,
+) {
     let viewport = state.window_viewport();
     // Viewport culling bounds
     let win_size = window.viewport_size();
@@ -40,14 +51,20 @@ pub fn paint_edges(state: &FlowState, window: &mut Window) {
             None => continue,
         };
 
-        // Compute handle positions and screen coordinates inline
-        let source_handle_pos =
-            find_handle_position(source_node, &edge.source_handle, HandleType::Source);
-        let target_handle_pos =
-            find_handle_position(target_node, &edge.target_handle, HandleType::Target);
-
-        let (sx, sy) = handle_center_from_node(source_node, source_handle_pos, &viewport);
-        let (tx, ty) = handle_center_from_node(target_node, target_handle_pos, &viewport);
+        let (source_handle_pos, (sx, sy), _) = endpoint(
+            source_node,
+            &edge.source_handle,
+            HandleType::Source,
+            &viewport,
+            layout,
+        );
+        let (target_handle_pos, (tx, ty), radius) = endpoint(
+            target_node,
+            &edge.target_handle,
+            HandleType::Target,
+            &viewport,
+            layout,
+        );
 
         // Cull edges where both endpoints are off-screen
         let both_off_x =
@@ -99,6 +116,7 @@ pub fn paint_edges(state: &FlowState, window: &mut Window) {
                     bezier.target_control.0,
                     bezier.target_control.1,
                     color,
+                    radius,
                 );
             }
             EdgeType::Straight => {
@@ -119,6 +137,7 @@ pub fn paint_edges(state: &FlowState, window: &mut Window) {
                     straight.source.0,
                     straight.source.1,
                     color,
+                    radius,
                 );
             }
             EdgeType::SmoothStep {
@@ -153,7 +172,7 @@ pub fn paint_edges(state: &FlowState, window: &mut Window) {
                     window.paint_path(path, color);
                 }
 
-                paint_arrowhead(window, last.0, last.1, prev.0, prev.1, color);
+                paint_arrowhead(window, last.0, last.1, prev.0, prev.1, color, radius);
             }
         }
     }
@@ -167,6 +186,7 @@ fn paint_arrowhead(
     from_x: f32,
     from_y: f32,
     color: Background,
+    radius: f32,
 ) {
     let dx = tip_x - from_x;
     let dy = tip_y - from_y;
@@ -178,6 +198,9 @@ fn paint_arrowhead(
     // Unit vector along the arrow direction
     let ux = dx / len;
     let uy = dy / len;
+
+    let tip_x = tip_x - ux * radius;
+    let tip_y = tip_y - uy * radius;
 
     // Perpendicular
     let px = -uy;
@@ -363,6 +386,34 @@ fn find_handle_position(
         })
 }
 
+fn endpoint(
+    node: &FlowNode,
+    id: &Option<SharedString>,
+    kind: HandleType,
+    viewport: &Viewport,
+    layout: &HandleLayout,
+) -> (HandlePosition, (f32, f32), f32) {
+    let position = find_handle_position(node, id, kind);
+    let index = node.handles.iter().position(|handle| {
+        handle.handle_type == kind
+            && handle.position == position
+            && (id.is_none() || handle.id == *id)
+    });
+    if let Some(bounds) = index.and_then(|i| layout.get(&(node.id.clone(), i))) {
+        let center = bounds.center();
+        return (
+            position,
+            (center.x.as_f32(), center.y.as_f32()),
+            bounds.size.width.as_f32() / 2.0,
+        );
+    }
+    (
+        position,
+        handle_center_from_node(node, position, viewport),
+        0.0,
+    )
+}
+
 /// Compute handle center directly from a node reference (no HashMap lookup).
 fn handle_center_from_node(
     node: &FlowNode,
@@ -377,5 +428,32 @@ fn handle_center_from_node(
         HandlePosition::Bottom => (sx + w / 2.0, sy + h),
         HandlePosition::Left => (sx, sy + h / 2.0),
         HandlePosition::Right => (sx + w, sy + h / 2.0),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{point, size};
+
+    #[test]
+    fn edge_ends_follow_the_laid_out_dots_for_both_unnamed_handles() {
+        let node = FlowNode::new("step", 300., 200.).handles(vec![
+            HandleDef::target(HandlePosition::Top),
+            HandleDef::source(HandlePosition::Bottom),
+        ]);
+        let viewport = Viewport {
+            x: 57.,
+            y: 115.,
+            zoom: 0.75,
+        };
+        let mut layout = HandleLayout::new();
+        for (index, kind, y) in [(0, HandleType::Target, 260.), (1, HandleType::Source, 319.)] {
+            let bounds = Bounds::new(point(px(335.), px(y)), size(px(10.), px(10.)));
+            layout.insert((node.id.clone(), index), bounds);
+            let (_, center, radius) = endpoint(&node, &None, kind, &viewport, &layout);
+            assert_eq!(center, (340., y + 5.));
+            assert_eq!(radius, 5.);
+        }
     }
 }

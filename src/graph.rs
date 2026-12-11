@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -18,6 +19,7 @@ pub struct FlowGraph {
     _state_subscription: Subscription,
     command: Option<Rc<dyn Fn(GraphCommand, &mut FlowState)>>,
     focus_handle: FocusHandle,
+    handle_layout: Rc<RefCell<edges::HandleLayout>>,
     node_renderers: HashMap<SharedString, NodeRendererFn>,
     default_renderer: Option<NodeRendererFn>,
     /// Called when a new connection is completed.
@@ -48,6 +50,7 @@ impl FlowGraph {
             command: None,
             state,
             focus_handle: cx.focus_handle(),
+            handle_layout: Default::default(),
             node_renderers: HashMap::new(),
             default_renderer: None,
             on_connect: None,
@@ -353,85 +356,102 @@ impl FlowGraph {
                     .cursor(CursorStyle::Crosshair)
                     .flex_shrink_0();
 
+                let layout = self.handle_layout.clone();
+                let layout_key = (node_id.clone(), i);
                 let container = div()
+                    .on_children_prepainted(move |bounds, _, _| {
+                        if let Some(dot) = bounds.first() {
+                            layout.borrow_mut().insert(layout_key.clone(), *dot);
+                        }
+                    })
                     .id(ElementId::Integer(i as u64))
                     .absolute()
                     .flex()
                     .items_center()
                     .justify_center()
-                    // Handle mouse down → start connection
-                    .on_mouse_down(MouseButton::Left, {
-                        let state = state.clone();
-                        let node_id = node_id.clone();
-                        let handle_id = handle_id.clone();
-                        move |event, _window, cx| {
-                            let mouse_pos = state.read(cx).local_point(event.position);
-                            state.update(cx, |state, state_cx| {
-                                state_cx.notify();
-                                // Find handle center for the from_point
-                                let from_point = state
-                                    .find_handle_center(&node_id, &handle_id, handle_position)
-                                    .unwrap_or((mouse_pos.x.as_f32(), mouse_pos.y.as_f32()));
-
-                                state.connecting = Some(ConnectionDraft {
-                                    from_node: node_id.clone(),
-                                    from_handle: handle_id.clone(),
-                                    from_type: handle_type,
-                                    from_position: handle_position,
-                                    from_point,
-                                    to_point: (mouse_pos.x.as_f32(), mouse_pos.y.as_f32()),
-                                    snap_target: None,
-                                });
-                                // Prevent node drag
-                                state.drag_state = None;
-                            });
-                        }
-                    })
-                    // Handle mouse up → complete connection if valid
-                    .on_mouse_up(MouseButton::Left, {
-                        let validator = self.is_valid_connection.clone();
-                        let on_connect = self.on_connect.clone();
-                        let state = state.clone();
-                        let node_id = node_id.clone();
-                        let handle_id = handle_id.clone();
-                        move |_event, _window, cx| {
-                            state.update(cx, |state, state_cx| {
-                                state_cx.notify();
-                                if let Some(draft) = state.connecting.take() {
-                                    // Build the connection
-                                    let (source, target, source_handle, target_handle) =
-                                        if draft.from_type == HandleType::Source {
-                                            (
-                                                draft.from_node.clone(),
-                                                node_id.clone(),
-                                                draft.from_handle.clone(),
-                                                handle_id.clone(),
+                    .when(handle.is_connectable, |container| {
+                        container
+                            // Handle mouse down → start connection
+                            .on_mouse_down(MouseButton::Left, {
+                                let state = state.clone();
+                                let node_id = node_id.clone();
+                                let handle_id = handle_id.clone();
+                                move |event, _window, cx| {
+                                    let mouse_pos = state.read(cx).local_point(event.position);
+                                    state.update(cx, |state, state_cx| {
+                                        state_cx.notify();
+                                        // Find handle center for the from_point
+                                        let from_point = state
+                                            .find_handle_center(
+                                                &node_id,
+                                                &handle_id,
+                                                handle_position,
                                             )
-                                        } else {
-                                            (
-                                                node_id.clone(),
-                                                draft.from_node.clone(),
-                                                handle_id.clone(),
-                                                draft.from_handle.clone(),
-                                            )
-                                        };
+                                            .unwrap_or((
+                                                mouse_pos.x.as_f32(),
+                                                mouse_pos.y.as_f32(),
+                                            ));
 
-                                    let connection = Connection {
-                                        source,
-                                        target,
-                                        source_handle,
-                                        target_handle,
-                                    };
-
-                                    complete_connection(
-                                        state,
-                                        &connection,
-                                        validator.as_deref(),
-                                        on_connect.as_deref(),
-                                    );
+                                        state.connecting = Some(ConnectionDraft {
+                                            from_node: node_id.clone(),
+                                            from_handle: handle_id.clone(),
+                                            from_type: handle_type,
+                                            from_position: handle_position,
+                                            from_point,
+                                            to_point: (mouse_pos.x.as_f32(), mouse_pos.y.as_f32()),
+                                            snap_target: None,
+                                        });
+                                        // Prevent node drag
+                                        state.drag_state = None;
+                                    });
                                 }
-                            });
-                        }
+                            })
+                            // Handle mouse up → complete connection if valid
+                            .on_mouse_up(MouseButton::Left, {
+                                let validator = self.is_valid_connection.clone();
+                                let on_connect = self.on_connect.clone();
+                                let state = state.clone();
+                                let node_id = node_id.clone();
+                                let handle_id = handle_id.clone();
+                                move |_event, _window, cx| {
+                                    state.update(cx, |state, state_cx| {
+                                        state_cx.notify();
+                                        if let Some(draft) = state.connecting.take() {
+                                            // Build the connection
+                                            let (source, target, source_handle, target_handle) =
+                                                if draft.from_type == HandleType::Source {
+                                                    (
+                                                        draft.from_node.clone(),
+                                                        node_id.clone(),
+                                                        draft.from_handle.clone(),
+                                                        handle_id.clone(),
+                                                    )
+                                                } else {
+                                                    (
+                                                        node_id.clone(),
+                                                        draft.from_node.clone(),
+                                                        handle_id.clone(),
+                                                        draft.from_handle.clone(),
+                                                    )
+                                                };
+
+                                            let connection = Connection {
+                                                source,
+                                                target,
+                                                source_handle,
+                                                target_handle,
+                                            };
+
+                                            complete_connection(
+                                                state,
+                                                &connection,
+                                                validator.as_deref(),
+                                                on_connect.as_deref(),
+                                            );
+                                        }
+                                    });
+                                }
+                            })
                     });
 
                 let container = match handle.position {
@@ -768,6 +788,8 @@ impl Render for FlowGraph {
             )
         }; // state borrow ends here
 
+        self.handle_layout = Default::default();
+        let handle_layout = self.handle_layout.clone();
         // Render only visible nodes
         let mut node_elements: Vec<AnyElement> = Vec::with_capacity(visible_nodes.len());
         for node in &visible_nodes {
@@ -831,7 +853,7 @@ impl Render for FlowGraph {
                             window,
                         );
                         let state = state_for_canvas.read(cx);
-                        edges::paint_edges(state, window);
+                        edges::paint_edges_with_layout(state, window, &handle_layout.borrow());
 
                         // Paint draft connection line
                         if let Some(ref draft) = connecting_draft {
